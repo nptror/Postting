@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlowerShop · Soạn bài Threads</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body><header><strong><span aria-hidden="true">✿</span> FlowerShop</strong><div id="identity">Đang đọc tài khoản…</div><button id="connect">Kết nối Threads</button></header>
+<main><h1>Soạn bài Threads</h1><div class="columns"><section aria-label="Biên tập"><fieldset id="editor"><legend>Ảnh bài đăng</legend>
+<label class="upload">Chọn hoặc thay ảnh<input type="file" id="file" accept="image/jpeg,image/png"></label><small>JPEG hoặc PNG · Tối đa 8 MB · Tỉ lệ tối đa 10:1</small><button id="remove" hidden>Xóa ảnh</button>
+<label for="idea">Ý chính</label><textarea id="idea" rows="3" maxlength="2000" placeholder="Bạn muốn chia sẻ điều gì về bó hoa này?"></textarea>
+<label for="tone">Giọng văn</label><select id="tone"></select><button id="generate">Tạo caption</button>
+<label for="caption">Caption</label><textarea id="caption" rows="5" placeholder="Viết hoặc chỉnh sửa caption tại đây"></textarea><small id="count">0 / 500</small></fieldset></section>
+<section class="preview"><h2>Xem trước</h2><article><div id="byline">Tài khoản Threads</div><div class="frame"><span id="empty">Ảnh của bạn sẽ xuất hiện ở đây</span><img id="photo" alt="Ảnh đã chọn để đăng" hidden></div><p id="copy"></p></article><button class="primary" id="publish" disabled>Đăng ngay lên Threads</button></section></div>
+<div class="feedback" aria-live="polite"><p id="status"></p><a id="link" target="_blank" rel="noopener noreferrer" hidden>Mở bài trên Threads ↗</a> <button id="retry" hidden>Kiểm tra lại trạng thái</button> <button id="reset" hidden>Soạn bài mới</button></div></main></body></html>

@@ -1,0 +1,106 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import worker from '../src/worker.js';
+import { captionLength } from '../public/rules.js';
+
+const origin='https://flowers.example';
+async function fixture(t) {
+  const sql=new DatabaseSync(':memory:');
+  sql.exec(readFileSync(new URL('../migrations/0001_initial.sql',import.meta.url),'utf8'));
+  t.after(()=>sql.close());
+  const files=new Map();
+  const env={APP_ORIGIN:origin,THREADS_APP_ID:'test',THREADS_APP_SECRET:'mock',GROQ_API_KEY:'mock',GROQ_MODEL:'qwen/qwen3.8-27b',
+    DB:{prepare(query){const stmt=sql.prepare(query);return {bind(...values){return {
+      run:async()=>({meta:{changes:stmt.run(...values).changes}}),first:async()=>stmt.get(...values)
+    }}}}},IMAGES:{put:(id,data)=>files.set(id,data),get:id=>({body:files.get(id)}),delete:id=>files.delete(id)}};
+  let cookie='';
+  const call=(path,body,headers={})=>worker.fetch(new Request(origin+path,{
+    method:body===undefined?'GET':'POST',headers:{Origin:origin,Cookie:cookie,...headers},
+    body:body===undefined?undefined:body instanceof Uint8Array?body:JSON.stringify(body)
+  }),env);
+  const session=await call('/api/session'); cookie=session.headers.get('set-cookie').split(';')[0];
+  const sid=cookie.slice(3);
+  sql.prepare('UPDATE sessions SET account=?,username=?,token=?,expires=? WHERE id=?').run('123','flowers','fake',2e9,sid);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4u8AAAAASUVORK5CYII=','base64');
+  const upload=async()=> (await (await call('/api/images',png,{'Content-Type':'image/png'})).json()).id;
+  return {call,sql,png,upload,sid,env};
+}
+test('Upload rejects MIME mismatch, oversized bodies, corrupt image, extreme aspect ratio and CSRF',async t=>{
+  const {call,png}=await fixture(t);
+  const send=(data,mime,headers)=>call('/api/images',data,{'Content-Type':mime,...headers});
+  assert.equal((await send(png,'image/gif')).status,415);
+  assert.equal((await send(png,'image/jpeg')).status,422);
+  assert.equal((await send(png.slice(0,25),'image/png')).status,422);
+  assert.equal((await send(png,'image/png',{'Content-Length':'9999999'})).status,413);
+  assert.equal((await send(new Uint8Array(8388609),'image/png')).status,413);
+  const wide=Buffer.from(png);wide.writeUInt32BE(100,16);
+  assert.equal((await send(wide,'image/png')).status,422);
+  assert.equal((await send(png,'image/png',{Origin:'https://other.example'})).status,403);
+});
+test('Caption uses image and handles Groq errors; publishing validates length and token expiry',async t=>{
+  const {call,upload,sql}=await fixture(t);const id=await upload();assert.ok(id);
+  const input={id,idea:'Hoa hồng',tone:'Ấm áp'};
+  t.mock.method(globalThis,'fetch',async(_,init)=>{
+    const body=JSON.parse(init.body);assert.equal(body.messages[1].content[1].image_url.url,origin+'/media/'+id);
+    return Response.json({choices:[{message:{content:'Hoa hồng hôm nay'}}]});
+  });
+  assert.equal((await (await call('/api/caption',input)).json()).caption,'Hoa hồng hôm nay');
+  globalThis.fetch.mock.mockImplementation(async()=>new Response('',{status:429}));
+  assert.match((await (await call('/api/caption',input)).json()).error,/giới hạn/);
+  assert.equal(captionLength('🌹'),4);
+  assert.equal((await call('/api/posts',{id,caption:'a'.repeat(501)})).status,422);
+  sql.exec('UPDATE sessions SET expires=1');
+  assert.equal((await call('/api/posts',{id,caption:'Hoa'})).status,401);
+});
+test('Concurrent submits, refresh and lost publish response reuse the same container',async t=>{
+  const {call,upload,sql}=await fixture(t);const id=await upload();
+  let published=false, creates=0, attempts=0; const statuses=[];
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    if(url.pathname.endsWith('/threads')) {creates++;return Response.json({id:'c1'});}
+    if(url.pathname.endsWith('/c1')) {statuses.push(published?'PUBLISHED':'FINISHED');return Response.json({status:statuses.at(-1)});}
+    if(url.pathname.endsWith('/threads_publish')){
+      assert.equal(init.body.get('creation_id'),'c1');attempts++;
+      if(!published){published=true;throw Error('timeout after commit');}
+      return Response.json({id:'p1'});
+    }
+    return Response.json({permalink:'https://www.threads.com/@flowers/post/example'});
+  });
+  const input={id,caption:'Hoa'};await Promise.all([call('/api/posts',input),call('/api/posts',input)]);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM posts').get().n,1);
+  const step=()=>call('/api/advance',{id});
+  await Promise.all([step(),step()]);assert.equal(creates,1);
+  assert.equal((await step()).status,503);
+  assert.equal((await (await call('/api/session')).json()).post.stage,'publishing');
+  await step();await step();await step();assert.deepEqual(statuses,['FINISHED','PUBLISHED']);assert.equal(attempts,2);
+  const {post}=await (await call('/api/session')).json();assert.equal(post.stage,'done');assert.equal(post.media,'p1');assert.ok(post.permalink);
+});
+test('OAuth state is single-use and Meta code 190 prompts reconnection',async t=>{
+  const {call,upload}=await fixture(t);const {url}=await (await call('/api/connect',{})).json();
+  const state=new URL(url).searchParams.get('state');assert.ok(state);
+  const cb='/api/callback?code=x&state='+state;
+  t.mock.method(globalThis,'fetch',async url=>Response.json(url.pathname==='/oauth/access_token'?{access_token:'short'}:
+    url.pathname==='/access_token'?{access_token:'long',expires_in:3600}:{id:'123',username:'flowers'}));
+  assert.equal((await call(cb)).headers.get('Location'),'/?auth=ok');
+  assert.equal((await call(cb)).headers.get('Location'),'/?auth=denied');
+  const id=await upload();await call('/api/posts',{id,caption:'Hoa'});
+  globalThis.fetch.mock.mockImplementation(async()=>Response.json({error:{code:190}},{status:400}));
+  const denied=await call('/api/advance',{id});assert.equal(denied.status,401);assert.match((await denied.json()).error,/kết nối lại/);
+});
+
+
+test('Signed storage upload is scoped to the session and validated before promotion',async t=>{
+  const {env,sid,call,png}=await fixture(t);
+  const removed=[]; let staged=png;
+  env.IMAGES.uploadUrl=async key=>'https://storage.example/'+key;
+  env.IMAGES.staged=async key=>{ assert.ok(key.startsWith('staging/'+sid+'/'));return new Blob([staged]); };
+  env.IMAGES.delete=async key=>removed.push(key);
+  const target=await (await call('/api/upload-target',{})).json();
+  assert.ok(target.url.endsWith('/staging/'+sid+'/'+target.id));
+  const input={id:target.id,mime:'image/png'};
+  assert.equal((await call('/api/upload-confirm',input)).status,201);
+  staged=new Uint8Array([0xff]);
+  assert.equal((await call('/api/upload-confirm',input)).status,422);
+  assert.equal(removed.length,2);
+});
