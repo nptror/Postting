@@ -2,26 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import worker from '../src/worker.js';
+import app from '../src/api.js';
 import { captionLength } from '../public/rules.js';
 
 const origin='https://flowers.example';
 async function fixture(t) {
   const sql=new DatabaseSync(':memory:');
-  sql.exec(readFileSync(new URL('../migrations/0001_initial.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('./sqlite.sql',import.meta.url),'utf8'));
   t.after(()=>sql.close());
   const files=new Map();
-  const env={APP_ORIGIN:origin,THREADS_APP_ID:'test',THREADS_APP_SECRET:'mock',GROQ_API_KEY:'mock',GROQ_MODEL:'qwen/qwen3.8-27b',
-    DB:{prepare(query){const stmt=sql.prepare(query);return {bind(...values){return {
-      run:async()=>({meta:{changes:stmt.run(...values).changes}}),first:async()=>stmt.get(...values)
-    }}}}},IMAGES:{put:(id,data)=>files.set(id,data),get:id=>({body:files.get(id)}),delete:id=>files.delete(id)}};
-  let cookie='';
-  const call=(path,body,headers={})=>worker.fetch(new Request(origin+path,{
-    method:body===undefined?'GET':'POST',headers:{Origin:origin,Cookie:cookie,...headers},
+  const env={APP_URL:origin+'/Postting/',THREADS_APP_ID:'test',THREADS_APP_SECRET:'mock',GROQ_API_KEY:'mock',GROQ_MODEL:'qwen/qwen3.8-27b',
+    DB:{
+      run:async(query,...args)=>sql.prepare(query).run(...args).changes,
+      first:async(query,...args)=>sql.prepare(query).get(...args)
+    },IMAGES:{put:(id,data)=>files.set(id,data),readUrl:async id=>origin+'/media/'+id,delete:id=>files.delete(id)}};
+  let sid='';
+  const call=(path,body,headers={})=>app.fetch(new Request(origin+path,{
+    method:body===undefined?'GET':'POST',headers:{Origin:origin,'X-Session':sid,...headers},
     body:body===undefined?undefined:body instanceof Uint8Array?body:JSON.stringify(body)
   }),env);
-  const session=await call('/api/session'); cookie=session.headers.get('set-cookie').split(';')[0];
-  const sid=cookie.slice(3);
+  const session=await call('/api/session'); sid=(await session.json()).session;
   sql.prepare('UPDATE sessions SET account=?,username=?,token=?,expires=? WHERE id=?').run('123','flowers','fake',2e9,sid);
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4u8AAAAASUVORK5CYII=','base64');
   const upload=async()=> (await (await call('/api/images',png,{'Content-Type':'image/png'})).json()).id;
@@ -79,11 +79,12 @@ test('Concurrent submits, refresh and lost publish response reuse the same conta
 test('OAuth state is single-use and Meta code 190 prompts reconnection',async t=>{
   const {call,upload}=await fixture(t);const {url}=await (await call('/api/connect',{})).json();
   const state=new URL(url).searchParams.get('state');assert.ok(state);
-  const cb='/api/callback?code=x&state='+state;
+  const cb=()=>call('/api/callback',{code:'x',state});
+  assert.equal(new URL(url).searchParams.get('redirect_uri'),origin+'/Postting/');
   t.mock.method(globalThis,'fetch',async url=>Response.json(url.pathname==='/oauth/access_token'?{access_token:'short'}:
     url.pathname==='/access_token'?{access_token:'long',expires_in:3600}:{id:'123',username:'flowers'}));
-  assert.equal((await call(cb)).headers.get('Location'),'/?auth=ok');
-  assert.equal((await call(cb)).headers.get('Location'),'/?auth=denied');
+  assert.equal((await cb()).status,200);
+  assert.equal((await cb()).status,403);
   const id=await upload();await call('/api/posts',{id,caption:'Hoa'});
   globalThis.fetch.mock.mockImplementation(async()=>Response.json({error:{code:190}},{status:400}));
   const denied=await call('/api/advance',{id});assert.equal(denied.status,401);assert.match((await denied.json()).error,/kết nối lại/);
@@ -94,10 +95,11 @@ test('Signed storage upload is scoped to the session and validated before promot
   const {env,sid,call,png}=await fixture(t);
   const removed=[]; let staged=png;
   env.IMAGES.uploadUrl=async key=>'https://storage.example/'+key;
-  env.IMAGES.staged=async key=>{ assert.ok(key.startsWith('staging/'+sid+'/'));return new Blob([staged]); };
+  env.IMAGES.staged=async key=>{ assert.ok(target.url.endsWith(key));return new Blob([staged]); };
   env.IMAGES.delete=async key=>removed.push(key);
   const target=await (await call('/api/upload-target',{})).json();
-  assert.ok(target.url.endsWith('/staging/'+sid+'/'+target.id));
+  assert.ok(target.url.endsWith('/'+target.id));
+  assert.ok(!target.url.includes(sid));
   const input={id:target.id,mime:'image/png'};
   assert.equal((await call('/api/upload-confirm',input)).status,201);
   staged=new Uint8Array([0xff]);

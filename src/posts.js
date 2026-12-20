@@ -26,7 +26,7 @@ export async function advance(env,s,id) {
   requireValue(p.account===s.account,409,'Kết nối lại tài khoản đã chọn khi bắt đầu đăng.');
   const lock = await run(env,`UPDATE posts SET lease=?,lease_until=? WHERE id=? AND owner=?
     AND stage NOT IN ('done','failed') AND lease_until<=?`,lease,now()+90,id,s.id,now());
-  if (!lock.meta.changes) return view(await find());
+  if (!lock) return view(await find());
   const save = (fields,...values) => run(env,'UPDATE posts SET '+fields+' WHERE id=? AND lease=?',...values,id,lease);
   try {
     p = await find();

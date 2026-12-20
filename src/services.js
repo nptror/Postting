@@ -8,8 +8,8 @@ export function requireValue(value, status, message) {
   if (!value) throw new Problem(status, message);
 }
 export const now = () => Math.floor(Date.now() / 1000);
-export const run = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).run();
-export const row = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).first();
+export const run = (env, sql, ...args) => env.DB.run(sql,...args);
+export const row = (env, sql, ...args) => env.DB.first(sql,...args);
 
 export async function upload(request, env, owner) {
   const mime = request.headers.get('Content-Type');
@@ -37,17 +37,14 @@ export async function upload(request, env, owner) {
   requireValue(info.width > 0 && info.height > 0 && Math.max(info.width/info.height, info.height/info.width) <= 10,
     422, 'Tỉ lệ ảnh vượt 10:1. Hãy cắt ảnh rồi tải lại.');
   const id = crypto.randomUUID();
-  await env.IMAGES.put(id, data, { httpMetadata: { contentType: mime } });
+  await env.IMAGES.put(id,data,mime);
   try { await run(env, 'INSERT INTO images(id,owner,mime) VALUES(?,?,?)', id, owner, mime); }
   catch (e) { await env.IMAGES.delete(id); throw e; }
   return id;
 }
 
 export async function shareImage(env, id) {
-  if (env.IMAGES.readUrl) return env.IMAGES.readUrl(id,86400);
-  requireValue(/^https:\/\//.test(env.APP_ORIGIN), 503, 'Cần cấu hình APP_ORIGIN HTTPS công khai để dịch vụ đọc ảnh.');
-  await run(env, 'UPDATE images SET readable_until=? WHERE id=?', now()+86400, id);
-  return new URL('/media/'+id, env.APP_ORIGIN).href;
+  return env.IMAGES.readUrl(id,86400);
 }
 
 export async function makeCaption(env, image, input) {
@@ -100,4 +97,3 @@ export async function meta(path, {token,form,query}={}) {
 export function connected(s) {
   requireValue(s.token && s.expires > now(),401,'Hãy kết nối lại tài khoản Threads để tiếp tục.');
 }
-

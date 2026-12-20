@@ -1,14 +1,18 @@
+import { apiBase } from './config.js';
 import { MAX_BYTES, captionLength, tones } from './rules.js';
 const $=id=>document.getElementById(id);
-let account, imageId, post, directUpload=false, busy=false, checking=false;
+let account, imageId, post, busy=false, checking=false;
 const say=text=>{$('status').textContent=text};
 async function api(path,data) {
-  const options=data===undefined?{}:data instanceof File?{method:'POST',headers:{'Content-Type':data.type},body:data}:
+  const options=data===undefined?{}:
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
+  const session=localStorage.getItem('flowershop-session');
+  if(session) options.headers={...options.headers,'X-Session':session};
   let r;
-  try {r=await fetch('/api/'+path,options);} catch {throw Error('Mất kết nối. Kiểm tra mạng rồi thử lại.');}
+  try {r=await fetch(apiBase+'/api/'+path,options);} catch {throw Error('Mất kết nối. Kiểm tra mạng rồi thử lại.');}
   const body=await r.json();
   if (!r.ok) throw Error(body.error||'Không thực hiện được yêu cầu.');
+  if(body.session) localStorage.setItem('flowershop-session',body.session);
   return body;
 }
 function render() {
@@ -20,8 +24,15 @@ function render() {
   $('remove').hidden=!imageId;
   $('publish').disabled=busy||!!post||!account?.active||!imageId||!count||count>500;
   $('photo').hidden=!imageId; $('empty').hidden=!!imageId;
-  if(imageId && $('photo').getAttribute('src')!=='/media/'+imageId) $('photo').src='/media/'+imageId;
-  if(!imageId) $('photo').removeAttribute('src');
+  if(imageId && $('photo').dataset.id!==imageId) {
+    const id=imageId;
+    $('photo').dataset.id=id;
+    $('photo').removeAttribute('src');
+    api('preview',{id}).then(({url})=>{
+      if(imageId===id) $('photo').src=url;
+    }).catch(e=>{delete $('photo').dataset.id;say(e.message);});
+  }
+  if(!imageId){delete $('photo').dataset.id;$('photo').removeAttribute('src');}
   $('copy').textContent=$('caption').value;
   $('retry').hidden=!post||['done','failed'].includes(post.stage)||checking;
   $('reset').hidden=!post||!['done','failed'].includes(post.stage);
@@ -34,7 +45,7 @@ async function action(fn) {
   try {await fn();} catch(e){say(e.message);} finally {busy=false;render();}
 }
 async function load(){
-  const data=await api('session');account=data.account;post=data.post;directUpload=data.directUpload;
+  const data=await api('session');account=data.account;post=data.post;
   $('identity').textContent=account?'@'+account.name+(account.active?'':' · Cần kết nối lại'):'Chưa kết nối';
   $('byline').textContent=account?'@'+account.name:'Tài khoản Threads';
   $('connect').textContent=account?'Kết nối lại':'Kết nối Threads';
@@ -64,14 +75,10 @@ $('file').onchange=()=>action(async()=>{
   if(file.size>MAX_BYTES)throw Error('Ảnh vượt quá 8 MB. Hãy giảm dung lượng.');
   if(!['image/jpeg','image/png'].includes(file.type))throw Error('Hãy chọn JPEG hoặc PNG.');
   say('Đang tải ảnh…'); const old=imageId;
-  if(directUpload) {
-    const target=await api('upload-target',{});
-    const response=await fetch(target.url,{method:'PUT',headers:{'Content-Type':file.type},body:file,credentials:'omit'});
-    if(!response.ok) throw Error('Không tải được ảnh lên Supabase. Hãy kiểm tra mạng và chọn lại ảnh.');
-    imageId=(await api('upload-confirm',{id:target.id,mime:file.type})).id;
-  } else {
-    imageId=(await api('images',file)).id;
-  }
+  const target=await api('upload-target',{});
+  const response=await fetch(target.url,{method:'PUT',headers:{'Content-Type':file.type},body:file,credentials:'omit'});
+  if(!response.ok) throw Error('Không tải được ảnh lên Supabase. Hãy kiểm tra mạng và chọn lại ảnh.');
+  imageId=(await api('upload-confirm',{id:target.id,mime:file.type})).id;
   if(old)await api('remove',{id:old});say('Đã tải ảnh.');
 });
 $('remove').onclick=()=>action(async()=>{await api('remove',{id:imageId});imageId=null;say('Đã xóa ảnh.');});
@@ -84,8 +91,16 @@ $('publish').onclick=()=>action(async()=>{say('Đang lưu yêu cầu đăng…')
 $('retry').onclick=monitor;
 $('reset').onclick=()=>{post=null;imageId=null;$('idea').value=$('caption').value='';$('generate').textContent='Tạo caption';say('');render();};
 render();
-load().then(()=>{const auth=new URLSearchParams(location.search).get('auth');
- if(auth){say(auth==='ok'?'Đã kết nối Threads.':auth==='denied'?'Quyền chưa được cấp hoặc phiên kết nối đã hết hạn. Hãy kết nối lại.':'Kết nối thất bại. Kiểm tra App Secret, URI chuyển hướng và quyền của ứng dụng.');history.replaceState({},'','/');}
- if(account?.active && post && !['done','failed'].includes(post.stage))monitor();
-}).catch(e=>say(e.message));
-
+async function initialize() {
+  const params=new URLSearchParams(location.search);
+  if(params.has('code') || params.has('error')) {
+    history.replaceState({},'',location.pathname);
+    try {
+      await api('callback',{state:params.get('state'),code:params.get('code')});
+      say('Đã kết nối Threads.');
+    } catch(e) {say(e.message);}
+  }
+  await load();
+  if(account?.active && post && !['done','failed'].includes(post.stage))monitor();
+}
+initialize().catch(e=>say(e.message));

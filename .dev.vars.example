@@ -1,5 +1,0 @@
-APP_ORIGIN=https://flowershop.example.com
-THREADS_APP_ID=replace-with-threads-app-id
-THREADS_APP_SECRET=replace-with-threads-app-secret
-GROQ_API_KEY=replace-with-groq-api-key
-

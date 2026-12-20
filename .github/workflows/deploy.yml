@@ -18,16 +18,24 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: node -e "import('./netlify/functions/flowershop.mjs')"
+      - run: node --check public/app.js
 
   deploy:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    environment: production
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
     concurrency:
       group: flowershop-production
       cancel-in-progress: false
+    env:
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,22 +43,21 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Check deployment credentials
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Apply migrations and deploy Edge Function
         env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
-          for key in NETLIFY_AUTH_TOKEN NETLIFY_SITE_ID SUPABASE_DB_URL; do
-            if [[ -z "${!key}" ]]; then echo "::error::Missing production secret $key"; exit 1; fi
-          done
-      - name: Apply Supabase migrations
-        run: node scripts/migrate-supabase.mjs
-        env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-      - name: Deploy site and functions
-        env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        run: npx --yes netlify-cli@27.31.0 deploy --prod --dir=public --functions=netlify/functions --no-build
-
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          npm run migrate
+          supabase functions deploy flowershop --project-ref "$SUPABASE_PROJECT_REF" --use-api
+      - id: pages
+        uses: actions/deploy-pages@v4

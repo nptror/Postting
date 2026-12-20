@@ -1,0 +1,6 @@
+project_id = "flowershop"
+
+[functions.flowershop]
+verify_jwt = false
+entrypoint = "./functions/flowershop/index.js"
+import_map = "./functions/flowershop/deno.json"

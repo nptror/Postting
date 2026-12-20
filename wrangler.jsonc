@@ -1,9 +1,0 @@
-{
-  "name": "flowershop",
-  "main": "src/worker.js",
-  "compatibility_date": "2026-05-01",
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/media/*"] },
-  "d1_databases": [{ "binding": "DB", "database_name": "flowershop", "database_id": "00000000-0000-0000-0000-000000000000" }],
-  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "flowershop-images" }],
-  "vars": { "APP_ORIGIN": "https://flowershop.nptror-dongcont-ai-268.workers.dev", "GROQ_MODEL": "qwen/qwen3.8-27b" }
-}
