@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "node --env-file=.env scripts/dev.mjs",
     "test": "node --test",
     "migrate": "node scripts/migrate-supabase.mjs",
     "build": "node scripts/build-pages.mjs"
@@ -13,6 +14,7 @@
     "postgres": "^4.3.0"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.3"
+    "@electric-sql/pglite": "^0.6.3",
+    "sharp": "^0.35.6"
   }
 }

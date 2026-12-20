@@ -1,5 +1,6 @@
 export const MAX_BYTES = 8 * 1024 * 1024;
-export const tones = ['Tự nhiên', 'Ấm áp', 'Thanh lịch', 'Vui tươi'];
+export const shopTone = 'Tiệm hoa dễ thương';
+export const tones = [shopTone, 'Tự nhiên', 'Ấm áp', 'Thanh lịch', 'Vui tươi'];
 export function captionLength(value) {
   const encoder = new TextEncoder();
   return Array.from(value.normalize('NFC')).reduce((n, c) =>

@@ -54,6 +54,23 @@ test('Caption uses image and handles Groq errors; publishing validates length an
   sql.exec('UPDATE sessions SET expires=1');
   assert.equal((await call('/api/posts',{id,caption:'Hoa'})).status,401);
 });
+test('Photo-only captions default to the flower shop voice and require visual context',async t=>{
+  const {call,upload,env}=await fixture(t);
+  const id=await upload();
+  const groq=t.mock.method(globalThis,'fetch',async(_,options)=>{
+    const {messages}=JSON.parse(options.body);
+    assert.match(messages[0].content,/sốp/);
+    assert.equal(messages[1].content[1].image_url.url,origin+'/media/'+id);
+    return Response.json({choices:[{message:{content:'Chiếc nơ hồng này làm sốp mê quá 🎀'}}]});
+  });
+  const result=await call('/api/caption',{id,idea:''});
+  assert.equal(result.status,200);
+  assert.match((await result.json()).caption,/nơ hồng/);
+  env.GROQ_MODEL='text-only';
+  assert.equal((await call('/api/caption',{id})).status,400);
+  assert.equal(groq.mock.callCount(),1);
+});
+
 test('Concurrent submits, refresh and lost publish response reuse the same container',async t=>{
   const {call,upload,sql}=await fixture(t);const id=await upload();
   let published=false, creates=0, attempts=0; const statuses=[];

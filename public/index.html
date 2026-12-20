@@ -3,7 +3,9 @@
 <body><header><strong><span aria-hidden="true">✿</span> FlowerShop</strong><div id="identity">Đang đọc tài khoản…</div><button id="connect">Kết nối Threads</button></header>
 <main><h1>Soạn bài Threads</h1><div class="columns"><section aria-label="Biên tập"><fieldset id="editor"><legend>Ảnh bài đăng</legend>
 <label class="upload">Chọn hoặc thay ảnh<input type="file" id="file" accept="image/jpeg,image/png"></label><small>JPEG hoặc PNG · Tối đa 8 MB · Tỉ lệ tối đa 10:1</small><button id="remove" hidden>Xóa ảnh</button>
-<label for="idea">Ý chính</label><textarea id="idea" rows="3" maxlength="2000" placeholder="Bạn muốn chia sẻ điều gì về bó hoa này?"></textarea>
+<small>AI tự viết caption khi bạn tải ảnh lên.</small>
+<strong id="demo" hidden>Bản thử trên máy · Ảnh được gửi đến Groq để viết caption. Nút đăng chỉ mô phỏng.</strong>
+<label for="idea">Ý chính (tùy chọn)</label><textarea id="idea" rows="3" maxlength="2000" placeholder="Ví dụ: Bó hoa mừng tốt nghiệp, tông hồng pastel"></textarea>
 <label for="tone">Giọng văn</label><select id="tone"></select><button id="generate">Tạo caption</button>
 <label for="caption">Caption</label><textarea id="caption" rows="5" placeholder="Viết hoặc chỉnh sửa caption tại đây"></textarea><small id="count">0 / 500</small></fieldset></section>
 <section class="preview"><h2>Xem trước</h2><article><div id="byline">Tài khoản Threads</div><div class="frame"><span id="empty">Ảnh của bạn sẽ xuất hiện ở đây</span><img id="photo" alt="Ảnh đã chọn để đăng" hidden></div><p id="copy"></p></article><button class="primary" id="publish" disabled>Đăng ngay lên Threads</button></section></div>

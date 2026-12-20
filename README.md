@@ -12,4 +12,6 @@
 
 ## Kiểm tra cục bộ
 
+Chạy `npm ci`, đặt `GROQ_API_KEY` trong `.env`, rồi chạy `npm run dev` và mở [FlowerShop trên máy](http://127.0.0.1:8188). Mỗi lần tải ảnh hoặc tạo lại caption, server gửi bản ảnh thu nhỏ cho Groq. Ảnh lưu trong bộ nhớ đến khi xóa hoặc tắt server. Nút đăng chỉ mô phỏng trong bản local.
+
 Dùng Node 24, chạy `npm ci` và `npm test`. Đặt biến môi trường SUPABASE_PROJECT_REF rồi chạy `npm run build` để tạo dist. Các test dùng cơ sở dữ liệu cục bộ và API mô phỏng. Lệnh `npm run migrate` áp dụng migration vào database do SUPABASE_DB_URL chỉ định.
