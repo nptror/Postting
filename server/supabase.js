@@ -30,7 +30,7 @@ export function productionEnv(vars) {
   return {
     APP_URL:new URL(vars.APP_URL).href,
     GROQ_MODEL:vars.GROQ_MODEL || 'qwen/qwen3.8-27b',
-    GROQ_API_KEY:vars.GROQ_API_KEY, THREADS_APP_ID:vars.THREADS_APP_ID, THREADS_APP_SECRET:vars.THREADS_APP_SECRET,
+    GROQ_API_KEY_2:vars.GROQ_API_KEY_2, GROQ_API_KEY:vars.GROQ_API_KEY, THREADS_APP_ID:vars.THREADS_APP_ID, THREADS_APP_SECRET:vars.THREADS_APP_SECRET,
     DB:postgresDB(sql),
     IMAGES:{
       async uploadUrl(key) { return checked(await bucket.createSignedUploadUrl(key)).signedUrl; },

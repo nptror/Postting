@@ -41,9 +41,11 @@ test('Upload rejects MIME mismatch, oversized bodies, corrupt image, extreme asp
 });
 test('Caption uses image and handles Groq errors; publishing validates length and token expiry',async t=>{
   const {call,upload,sql}=await fixture(t);const id=await upload();assert.ok(id);
-  const input={id,idea:'Hoa hồng',tone:'Ấm áp'};
+  const input={id,idea:'Hoa hồng'};
   t.mock.method(globalThis,'fetch',async(_,init)=>{
     const body=JSON.parse(init.body);assert.equal(body.messages[1].content[1].image_url.url,origin+'/media/'+id);
+    assert.deepEqual(JSON.parse(body.messages[1].content[0].text),{yChinh:input.idea});
+    assert.match(body.messages[0].content,/sốp/);
     return Response.json({choices:[{message:{content:'Hoa hồng hôm nay'}}]});
   });
   assert.equal((await (await call('/api/caption',input)).json()).caption,'Hoa hồng hôm nay');
@@ -61,14 +63,44 @@ test('Photo-only captions default to the flower shop voice and require visual co
     const {messages}=JSON.parse(options.body);
     assert.match(messages[0].content,/sốp/);
     assert.equal(messages[1].content[1].image_url.url,origin+'/media/'+id);
-    return Response.json({choices:[{message:{content:'Chiếc nơ hồng này làm sốp mê quá 🎀'}}]});
+    return Response.json({choices:[{message:{content:'Sopp ưng mấy em hoa hồng hồng phấn nè 🎀'}}]});
   });
   const result=await call('/api/caption',{id,idea:''});
   assert.equal(result.status,200);
-  assert.match((await result.json()).caption,/nơ hồng/);
+  assert.equal((await result.json()).caption,'Sốp ưng mấy em hoa hồng phấn nè 🎀');
   env.GROQ_MODEL='text-only';
   assert.equal((await call('/api/caption',{id})).status,400);
   assert.equal(groq.mock.callCount(),1);
+});
+
+test('Caption rotation uses one gentle sales prompt per four successful drafts',async t=>{
+  const {call,upload}=await fixture(t);
+  const id=await upload();
+  const recent=[];
+  const prompts=[];
+  t.mock.method(globalThis,'fetch',async(_,request)=>{
+    const {messages}=JSON.parse(request.body);
+    prompts.push(messages[0].content);
+    const context=JSON.parse(messages[1].content[0].text);
+    assert.deepEqual(context.cauGanDay ?? [],recent);
+    if(recent.length) assert.ok(context.tranhDungLaiEmoji.includes(recent[0].split(' ').at(-1)));
+    return Response.json({choices:[{message:{content:'Bó hoa '+prompts.length+' 🌸'}}]});
+  });
+  for(let turn=0;turn<8;turn++){
+    const result=await call('/api/caption',{id,turn,recent});
+    assert.equal(result.status,200);
+    const {caption}=await result.json();
+    const icon=caption.split(' ').at(-1);
+    assert.ok(!recent.some(text=>text.includes(icon)));
+    recent.unshift(caption);
+    recent.length=Math.min(recent.length,4);
+  }
+  assert.equal(new Set(prompts).size,8);
+  assert.deepEqual(prompts.map(p=>p.includes('lời mời nhẹ')),[false,false,false,true,false,false,false,true]);
+  assert.equal((await call('/api/caption',{id,turn:-1})).status,400);
+  assert.equal((await call('/api/caption',{id,recent:[...recent,'thừa']})).status,400);
+  globalThis.fetch.mock.mockImplementation(async()=>Response.json({choices:[{message:{content:recent[0]}}]}));
+  assert.match((await (await call('/api/caption',{id,recent})).json()).error,/trùng/);
 });
 
 test('Concurrent submits, refresh and lost publish response reuse the same container',async t=>{
@@ -122,4 +154,27 @@ test('Signed storage upload is scoped to the session and validated before promot
   staged=new Uint8Array([0xff]);
   assert.equal((await call('/api/upload-confirm',input)).status,422);
   assert.equal(removed.length,2);
+});
+
+test('Groq retries the same caption on 429 and respects both organizations cooldowns',async t=>{
+  const {env,upload,call}=await fixture(t);
+  const id=await upload();
+  env.GROQ_API_KEY_2='backup';
+  const keys=[], bodies=[];
+  let status=200;
+  t.mock.method(globalThis,'fetch',async(_,init)=>{
+    keys.push(init.headers.Authorization);
+    bodies.push(init.body);
+    if(keys.length===1 || status===429) return new Response(null,{status:429,headers:{'Retry-After':'100'}});
+    return Response.json({choices:[{message:{content:'Hoa'}}]});
+  });
+  assert.equal((await call('/api/caption',{id})).status,200);
+  assert.deepEqual(keys,['Bearer mock','Bearer backup']);
+  assert.equal(bodies[0],bodies[1]);
+  status=429;
+  assert.equal((await call('/api/caption',{id})).status,429);
+  const blocked=await call('/api/caption',{id});
+  assert.equal(blocked.status,429);
+  assert.ok((await blocked.json()).retryAfter>0);
+  assert.deepEqual(keys,['Bearer mock','Bearer backup','Bearer backup']);
 });

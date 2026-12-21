@@ -11,6 +11,7 @@ const files = new Map();
 const env = {
   APP_URL: origin,
   GROQ_API_KEY: process.env.GROQ_API_KEY,
+  GROQ_API_KEY_2: process.env.GROQ_API_KEY_2,
   GROQ_MODEL: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
   DB: {
     first: (sql,...args) => db.prepare(sql).get(...args),
