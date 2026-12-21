@@ -35,7 +35,7 @@ jobs:
       group: flowershop-production
       cancel-in-progress: false
     env:
-      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF || secrets.SUPABASE_PROJECT_REF }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +43,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Resolve Supabase project for build and deployment
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { resolveProjectRef } from './scripts/supabase-ref.mjs';
+          appendFileSync(process.env.GITHUB_ENV, 'SUPABASE_PROJECT_REF=' + resolveProjectRef(process.env) + '\n');
+          JS
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

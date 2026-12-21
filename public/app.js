@@ -1,5 +1,5 @@
 import { apiBase } from './config.js';
-import { MAX_BYTES, captionLength, tones } from './rules.js';
+import { MAX_BYTES, captionLength } from './rules.js';
 const $=id=>document.getElementById(id);
 let account, imageId, post, busy=false, checking=false, localDemo=false;
 const say=text=>{$('status').textContent=text};
@@ -11,7 +11,7 @@ async function api(path,data) {
   let r;
   try {r=await fetch(apiBase+'/api/'+path,options);} catch {throw Error('Mất kết nối. Kiểm tra mạng rồi thử lại.');}
   const body=await r.json();
-  if (!r.ok) throw Error(body.error||'Không thực hiện được yêu cầu.');
+  if (!r.ok) throw Object.assign(Error(body.error||'Không thực hiện được yêu cầu.'),{retryAfter:body.retryAfter});
   if(body.session) localStorage.setItem('flowershop-session',body.session);
   return body;
 }
@@ -73,7 +73,6 @@ async function monitor(){
     if(!['done','failed'].includes(post.stage))say('Meta vẫn đang xử lý. Bấm kiểm tra lại để tiếp tục.');
   }catch(e){say(e.message);}finally{checking=false;render();}
 }
-tones.forEach(t=>$('tone').add(new Option(t,t)));
 $('connect').onclick=()=>action(async()=>{location.assign((await api('connect',{})).url);});
 $('file').onchange=()=>action(async()=>{
   const file=$('file').files[0];$('file').value='';if(!file)return;
@@ -101,9 +100,29 @@ $('remove').onclick=()=>action(async()=>{
   say('Đã xóa ảnh.');
 });
 $('idea').oninput=$('caption').oninput=render;
+let pendingCaptionTimer;
 async function generateCaption() {
+  clearTimeout(pendingCaptionTimer);
   say('Đang tạo caption từ ảnh…');
-  const {caption}=await api('caption',{id:imageId,idea:$('idea').value,tone:$('tone').value});
+  const key='flowershop-drafts:'+account.id;
+  const {turn=0,recent=[]}=JSON.parse(sessionStorage.getItem(key) || '{}');
+  const id = imageId, idea = $('idea').value, draft = $('caption').value;
+  let result;
+  try { result = await api('caption',{id,idea,turn,recent}); }
+  catch (e) {
+    if (!e.retryAfter) throw e;
+    say('Chờ tạo caption. Sẽ thử lại sau '+e.retryAfter+' giây nếu bạn giữ trang này mở.');
+    pendingCaptionTimer = setTimeout(()=>{
+      if (!busy && !post && imageId===id && $('idea').value===idea && $('caption').value===draft)
+        action(generateCaption);
+    },Math.min(e.retryAfter*1000,2147483647));
+    return;
+  }
+  const {caption}=result;
+  sessionStorage.setItem(key,JSON.stringify({
+    turn:turn+1,
+    recent:[caption,...recent].slice(0,4)
+  }));
   $('caption').value=caption;
   say('Đã tạo caption. Bạn có thể chỉnh sửa trước khi đăng.');
 }

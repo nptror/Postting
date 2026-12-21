@@ -84,5 +84,5 @@ async function api(req,env) {
 }
 export default {async fetch(req,env) {
   try { return await api(req,env); }
-  catch(e) { return json({error:e instanceof Problem?e.message:'Lỗi dịch vụ. Hãy kiểm tra kết nối cơ sở dữ liệu và kho ảnh rồi thử lại.'},e.status||500); }
+  catch(e) { return json({...(e.retryAfter ? {retryAfter:e.retryAfter} : {}),error:e instanceof Problem?e.message:'Lỗi dịch vụ. Hãy kiểm tra kết nối cơ sở dữ liệu và kho ảnh rồi thử lại.'},e.status||500); }
 }};

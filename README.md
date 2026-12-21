@@ -2,6 +2,8 @@
 
 Ứng dụng soạn caption tiếng Việt qua Groq và đăng một ảnh lên Threads. GitHub Pages phục vụ giao diện. Supabase Edge Functions xử lý OAuth và gọi API. Postgres lưu trạng thái bài và token Threads. Storage lưu ảnh trong bucket riêng tư và cấp URL đọc có thời hạn.
 
+Có thể đặt thêm `GROQ_API_KEY_2` trong .env hoặc Supabase Edge Function Secrets. Backend dùng key dự phòng khi Groq trả 429.
+
 ## Cấu hình
 
 1. Trong GitHub Settings → Pages, chọn GitHub Actions. Với repo nptror/Postting, địa chỉ mặc định là `https://nptror.github.io/Postting/`.
