@@ -1,3 +1,4 @@
+import { tick } from '../../../src/library.js';
 import app from '../../../src/api.js';
 import { productionEnv } from '../../../server/supabase.js';
 
@@ -5,6 +6,14 @@ let env;
 Deno.serve(async request => {
   try {
     env ??= productionEnv(Deno.env.toObject());
+    if (request.method==='POST' && new URL(request.url).pathname.endsWith('/api/tick')) {
+      const key=request.headers.get('X-Flower-Tick');
+      if (!key || !await env.DB.first('SELECT 1 FROM scheduler_config WHERE secret=?',key)) {
+        return new Response(null,{status:403});
+      }
+      await tick(env);
+      return new Response(null,{status:204});
+    }
     const allowed = new URL(env.APP_URL).origin;
     if (request.headers.get('Origin') !== allowed) return new Response(null, {status:403});
     const response = request.method === 'OPTIONS'

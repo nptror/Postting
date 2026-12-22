@@ -1,7 +1,9 @@
+import { digest, importTokenKey, seal, openToken } from '../src/security.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
+import { tick } from '../src/library.js';
 import app from '../src/api.js';
 import { captionLength } from '../public/rules.js';
 
@@ -11,21 +13,24 @@ async function fixture(t) {
   sql.exec(readFileSync(new URL('./sqlite.sql',import.meta.url),'utf8'));
   t.after(()=>sql.close());
   const files=new Map();
-  const env={APP_URL:origin+'/Postting/',THREADS_APP_ID:'test',THREADS_APP_SECRET:'mock',GROQ_API_KEY:'mock',GROQ_MODEL:'qwen/qwen3.8-27b',
+  const env={tokenKey:await importTokenKey(Buffer.alloc(32,1).toString('base64')),APP_URL:origin+'/Postting/',THREADS_APP_ID:'test',THREADS_APP_SECRET:'mock',GROQ_API_KEY:'mock',GROQ_MODEL:'qwen/qwen3.8-27b',
     DB:{
       run:async(query,...args)=>sql.prepare(query).run(...args).changes,
-      first:async(query,...args)=>sql.prepare(query).get(...args)
+    all: (query,...args) => sql.prepare(query).all(...args),
+    first:async(query,...args)=>sql.prepare(query).get(...args)
     },IMAGES:{put:(id,data)=>files.set(id,data),readUrl:async id=>origin+'/media/'+id,delete:id=>files.delete(id)}};
-  let sid='';
+  let handle='';
   const call=(path,body,headers={})=>app.fetch(new Request(origin+path,{
-    method:body===undefined?'GET':'POST',headers:{Origin:origin,'X-Session':sid,...headers},
+    method:body===undefined?'GET':'POST',headers:{Origin:origin,'X-Session':handle,...headers},
     body:body===undefined?undefined:body instanceof Uint8Array?body:JSON.stringify(body)
   }),env);
-  const session=await call('/api/session'); sid=(await session.json()).session;
-  sql.prepare('UPDATE sessions SET account=?,username=?,token=?,expires=? WHERE id=?').run('123','flowers','fake',2e9,sid);
+  const session=await call('/api/session'); handle=(await session.json()).session;
+  const sid=sql.prepare('SELECT id FROM sessions WHERE session_hash=?').get(await digest(handle)).id;
+  const encrypted=await seal(env.tokenKey,{id:sid,account:'123'},'fake');
+  sql.prepare('UPDATE sessions SET account=?,username=?,token=?,expires=? WHERE id=?').run('123','flowers',encrypted,2e9,sid);
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4u8AAAAASUVORK5CYII=','base64');
   const upload=async()=> (await (await call('/api/images',png,{'Content-Type':'image/png'})).json()).id;
-  return {call,sql,png,upload,sid,env};
+  return {call,sql,png,upload,sid,env,handle,setHandle:v=>{handle=v;}};
 }
 test('Upload rejects MIME mismatch, oversized bodies, corrupt image, extreme aspect ratio and CSRF',async t=>{
   const {call,png}=await fixture(t);
@@ -126,13 +131,15 @@ test('Concurrent submits, refresh and lost publish response reuse the same conta
   const {post}=await (await call('/api/session')).json();assert.equal(post.stage,'done');assert.equal(post.media,'p1');assert.ok(post.permalink);
 });
 test('OAuth state is single-use and Meta code 190 prompts reconnection',async t=>{
-  const {call,upload}=await fixture(t);const {url}=await (await call('/api/connect',{})).json();
+  const {call,upload,setHandle}=await fixture(t);const {url}=await (await call('/api/connect',{})).json();
   const state=new URL(url).searchParams.get('state');assert.ok(state);
   const cb=()=>call('/api/callback',{code:'x',state});
   assert.equal(new URL(url).searchParams.get('redirect_uri'),origin+'/Postting/');
   t.mock.method(globalThis,'fetch',async url=>Response.json(url.pathname==='/oauth/access_token'?{access_token:'short'}:
     url.pathname==='/access_token'?{access_token:'long',expires_in:3600}:{id:'123',username:'flowers'}));
-  assert.equal((await cb()).status,200);
+  const result=await cb();assert.equal(result.status,200);
+  assert.equal((await cb()).status,401);
+  setHandle((await result.json()).session);
   assert.equal((await cb()).status,403);
   const id=await upload();await call('/api/posts',{id,caption:'Hoa'});
   globalThis.fetch.mock.mockImplementation(async()=>Response.json({error:{code:190}},{status:400}));
@@ -177,4 +184,149 @@ test('Groq retries the same caption on 429 and respects both organizations coold
   assert.equal(blocked.status,429);
   assert.ok((await blocked.json()).retryAfter>0);
   assert.deepEqual(keys,['Bearer mock','Bearer backup','Bearer backup']);
+});
+
+
+test('Scheduled photo is reserved once, survives retries and is never reused',async t=>{
+  const {call,upload,sql,env,sid}=await fixture(t);
+  const library=async data=> (await call('/api/library',data)).json();
+  const id=await upload();
+  const due=Math.ceil(Date.now()/60000)*60+120;
+  assert.ok((await library({action:'save',due})).error);
+  await library({action:'add',id});
+  const other=await upload();
+  await library({action:'add',id:other});
+  assert.equal((await library({})).items.length,2);
+  await library({action:'remove',id:other});
+  assert.equal((await library({action:'save',due,daily:true})).schedule.due,due);
+  let captions=0,published=0;
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(typeof url==='string'){
+      captions++;
+      if(captions===1) return new Response(null,{status:503});
+      return Response.json({choices:[{message:{content:'Hoa xinh'}}]});
+    }
+    if(url.pathname.endsWith('/threads')) return Response.json({id:'container'});
+    if(url.pathname.endsWith('/threads_publish')) {published++;return Response.json({id:'media'});}
+    if(url.pathname.endsWith('/container'))return Response.json({status:'FINISHED'});
+    return Response.json({permalink:'https://www.threads.com/@test/post/sample'});
+  });
+  await tick(env);
+  assert.equal(captions,0);
+  const force=()=>sql.exec("UPDATE schedules SET due=unixepoch()-1,retry=0");
+  force();
+  await Promise.all([tick(env),tick(env)]);
+  assert.equal(captions,1);
+  assert.equal((await library({})).schedule.image,id);
+  assert.ok((await library({action:'remove',id})).error);
+  force();
+  await Promise.all([tick(env),tick(env)]);
+  const data=await library({});
+  assert.equal(data.items[0].stage,'done');
+  assert.ok(data.schedule.due>Date.now()/1000);
+  assert.equal(published,1);
+  force();
+  await tick(env);
+  assert.equal((await library({})).schedule.due,0);
+  assert.equal(published,1);
+  sql.prepare('UPDATE sessions SET account=? WHERE id=?').run('other',sid);
+  assert.equal((await library({})).items.length,0);
+});
+
+test('Stopping a schedule or an expired token prevents publication',async t=>{
+  const {call,upload,sql,env}=await fixture(t);
+  const id=await upload();
+  const due=Math.ceil(Date.now()/60000)*60+60;
+  await call('/api/library',{action:'add',id});
+  await call('/api/library',{action:'save',due});
+  await call('/api/library',{action:'stop'});
+  await tick(env);
+  assert.equal(sql.prepare('SELECT due FROM schedules').get().due,0);
+  await call('/api/library',{action:'save',due});
+  sql.exec('UPDATE sessions SET expires=1; UPDATE schedules SET due=unixepoch()');
+  await tick(env);
+  assert.match(sql.prepare('SELECT message FROM schedules').get().message,/Kết nối/);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM posts').get().n,0);
+});
+
+
+test('Library uploads are account-scoped and listing or scheduling never downloads previews',async t=>{
+  const {call,env,png,sql,sid}=await fixture(t);
+  const preview=t.mock.method(env.IMAGES,'readUrl');
+  const response=await call('/api/library-upload',png,{'Content-Type':'image/png'});
+  assert.equal(response.status,201);
+  const {id}=await response.json();
+  const library=data=>call('/api/library',data);
+  const listing=await (await library({})).json();
+  assert.equal(listing.items[0].id,id);
+  assert.equal((await (await library({summary:true})).json()).remaining,1);
+  assert.equal(preview.mock.callCount(),0);
+  assert.equal((await library({action:'preview',id})).status,200);
+  sql.prepare('UPDATE sessions SET account=? WHERE id=?').run('other',sid);
+  assert.equal((await library({action:'preview',id})).status,404);
+  assert.equal(preview.mock.callCount(),1);
+  sql.prepare('UPDATE sessions SET account=? WHERE id=?').run('123',sid);
+  const afterDelete=await (await library({action:'remove',id})).json();
+  assert.deepEqual(afterDelete.items,[]);
+  assert.equal((await (await library({summary:true})).json()).remaining,0);
+});
+
+test('Session handles are hashed, tokens are account-bound and logout revokes scheduled access',async t=>{
+  const {call,sql,env,handle,upload}=await fixture(t);
+  const s=sql.prepare('SELECT * FROM sessions').get();
+  assert.notEqual(s.id,handle);
+  assert.notEqual(s.session_hash,handle);
+  assert.equal(await openToken(env,s),'fake');
+  assert.notEqual(await seal(env.tokenKey,s,'fake'),s.token);
+  await assert.rejects(openToken(env,{...s,account:'other'}));
+  await assert.rejects(openToken(env,{...s,token:'fake'}));
+  assert.equal((await call('/api/library',{}, {'X-Session':s.id})).status,401);
+  const id=await upload();
+  await call('/api/library',{action:'add',id});
+  assert.equal((await call('/api/library',{action:'save',due:Math.ceil(Date.now()/60000)*60+60})).status,200);
+  assert.equal((await call('/api/logout',{})).status,200);
+  assert.equal((await call('/api/library',{})).status,401);
+  assert.equal(sql.prepare('SELECT token FROM sessions').get().token,null);
+  assert.equal(sql.prepare('SELECT due FROM schedules').get().due,0);
+  assert.deepEqual(sql.prepare('SELECT event FROM activity ORDER BY rowid').all().map(x=>x.event),['schedule_save','logout']);
+});
+
+test('Web expiry blocks requests without revoking an independent scheduled token',async t=>{
+  const {call,sql,handle}=await fixture(t);
+  sql.exec('UPDATE sessions SET valid_until=1');
+  assert.equal((await call('/api/library',{})).status,401);
+  assert.ok(sql.prepare('SELECT token FROM sessions').get().token);
+  const next=await (await call('/api/session')).json();
+  assert.notEqual(next.session,handle);
+  assert.equal(next.account,null);
+});
+
+test('Account quotas block extra uploads and Groq calls before sending requests',async t=>{
+  const {call,sql,upload,png}=await fixture(t);
+  const id=await upload();
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected network');});
+  const period=Math.floor(Date.now()/60000);
+  sql.prepare('INSERT INTO usage_limits VALUES(?,?,?,?)').run('caption','123',period,12);
+  sql.prepare("UPDATE usage_limits SET hits=30,period=? WHERE scope='upload'").run(period);
+  assert.equal((await call('/api/caption',{id})).status,429);
+  assert.equal((await call('/api/images',png,{'Content-Type':'image/png'})).status,429);
+  assert.equal(globalThis.fetch.mock.calls.length,0);
+  sql.exec("UPDATE usage_limits SET period=0; DELETE FROM images;");
+  for(let i=0;i<25;i++) sql.prepare("INSERT INTO images(id,owner,mime,uploader) SELECT ?,id,'image/png',account FROM sessions").run(String(i));
+  assert.equal((await call('/api/images',png,{'Content-Type':'image/png'})).status,413);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM images').get().n,25);
+});
+
+test('A second automatic image on the same Vietnam day is skipped before Groq or Threads',async t=>{
+  const {call,sql,env,upload}=await fixture(t);
+  const id=await upload();
+  await call('/api/library',{action:'add',id});
+  await call('/api/library',{action:'save',daily:true,due:Math.ceil(Date.now()/60000)*60+60});
+  sql.exec("UPDATE schedules SET due=unixepoch(); INSERT INTO auto_runs VALUES('123',(unixepoch()+25200)/86400,'other');");
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected network');});
+  await tick(env);
+  assert.equal(globalThis.fetch.mock.calls.length,0);
+  const job=sql.prepare('SELECT * FROM schedules').get();
+  assert.match(job.message,/tối đa/);
+  assert.ok(job.due>Date.now()/1000);
 });

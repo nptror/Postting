@@ -1,7 +1,7 @@
 export function resolveProjectRef({ SUPABASE_PROJECT_REF, SUPABASE_DB_URL }) {
   const valid = ref => /^[a-z0-9]{20}$/.test(ref) && ref !== 'yourprojectreference';
   const configured = SUPABASE_PROJECT_REF?.trim();
-  if (configured) {
+  if (configured && configured !== 'yourprojectreference') {
     const ref = configured.match(/^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/)?.[1] ?? configured;
     if (valid(ref)) return ref;
     throw Error('Invalid SUPABASE_PROJECT_REF. Set the real Supabase project ID in GitHub Actions Variables.');

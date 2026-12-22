@@ -1,5 +1,6 @@
 import { connected, meta, now, Problem, requireValue, row, run, shareImage, validateCaption } from './services.js';
 
+import { openToken } from './security.js';
 export function view(p) {
   if (!p) return null;
   const {id,account,caption,stage,media,permalink,message} = p;
@@ -30,7 +31,7 @@ export async function advance(env,s,id) {
   const save = (fields,...values) => run(env,'UPDATE posts SET '+fields+' WHERE id=? AND lease=?',...values,id,lease);
   try {
     p = await find();
-    const opts = {token:s.token};
+    const opts = {token:await openToken(env,s)};
     if (!p.container) {
       const image_url = await shareImage(env,id);
       const data = await meta('/v1.0/'+s.account+'/threads',{...opts,form:{media_type:'IMAGE',image_url,text:p.caption}});

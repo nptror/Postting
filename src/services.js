@@ -11,7 +11,7 @@ export const now = () => Math.floor(Date.now() / 1000);
 export const run = (env, sql, ...args) => env.DB.run(sql,...args);
 export const row = (env, sql, ...args) => env.DB.first(sql,...args);
 
-export async function upload(request, env, owner) {
+export async function upload(request, env, owner, uploader, library=null) {
   const mime = request.headers.get('Content-Type');
   requireValue(['image/jpeg', 'image/png'].includes(mime), 415, 'Chọn ảnh JPEG hoặc PNG.');
   const tooLarge = 'Ảnh vượt quá 8 MB. Hãy giảm dung lượng rồi chọn lại.';
@@ -38,8 +38,10 @@ export async function upload(request, env, owner) {
     422, 'Tỉ lệ ảnh vượt 10:1. Hãy cắt ảnh rồi tải lại.');
   const id = crypto.randomUUID();
   await env.IMAGES.put(id,data,mime);
-  try { await run(env, 'INSERT INTO images(id,owner,mime) VALUES(?,?,?)', id, owner, mime); }
-  catch (e) { await env.IMAGES.delete(id); throw e; }
+  try { await run(env, 'INSERT INTO images(id,owner,mime,library,uploader,bytes) VALUES(?,?,?,?,?,?)', id, owner, mime, library, uploader, size); }
+  catch (e) { await env.IMAGES.delete(id);
+    if(e.message==='image_quota') throw new Problem(413,'Đã hết 200 MB lưu ảnh. Hãy xóa ảnh chưa dùng.');
+    throw e; }
   return id;
 }
 

@@ -10,3 +10,36 @@
 #caption, #copy {
   font-family: "Noto Emoji Hands", system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
 }
+
+.modes {display:flex;gap:6px;margin-bottom:24px}
+.modes button[aria-pressed=true] {background:#184b3a;color:white}
+#calendar {max-width:580px}
+#reloadGallery {margin-top:14px}
+.modes {flex-wrap:wrap}
+#gallery {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(138px,100%),1fr));gap:18px 12px;margin-top:18px;overflow-wrap:anywhere}
+#gallery img {width:100%;aspect-ratio:1;object-fit:contain;border-radius:10px;background:#f8f7f2}
+#gallery a,summary {color:#184b3a;cursor:pointer}
+#gallery button {padding:5px 12px;font-size:14px}
+#calendar button {margin:12px 4px 0 0}
+.dateFields input {display:block;margin-top:6px;width:100%;min-width:0;padding:10px;border:1px solid #859e91;border-radius:8px;color:inherit;background:white}
+#libraryStatus {overflow-wrap:anywhere}
+@media(max-width:740px){.modes button{padding:9px;font-size:14px}#gallery{grid-template-columns:1fr 1fr}}
+
+.autoRow {display:flex;align-items:center;justify-content:space-between;border-top:1px solid #e4e8de;padding-top:16px}
+#autoPost {appearance:none;margin:0;width:50px;height:28px;border-radius:20px;background:#737e79;cursor:pointer;padding:3px}
+#autoPost::before {content:"";display:block;width:22px;height:22px;border-radius:50%;background:white;transition:transform .16s}
+#autoPost:checked {background:#186346}
+#autoPost:checked::before {transform:translateX(22px)}
+.dateFields {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}
+.dateFields label {min-width:0}
+#deleteDialog, #leaveSchedule {width:min(390px,92vw);padding:22px;border:1px solid #d4dacf;border-radius:18px;color:inherit}
+#deleteDialog::backdrop, #leaveSchedule::backdrop {background:rgba(16,36,30,.55)}
+#deletePhoto {width:100%;height:min(30vh,230px);object-fit:contain;background:#f8f7f2;border-radius:10px}
+.deleteActions {display:flex;justify-content:flex-end;gap:10px}
+.deleteActions .danger {color:white;background:#a53342;border-color:#a53342}
+@media(max-width:380px){.dateFields{grid-template-columns:1fr;gap:0}}
+
+.leaveActions {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.leaveActions button {padding:9px 12px}
+.leaveActions [value=save] {background:#184b3a;color:white}
+.leaveActions [value=discard] {color:#a53342;border-color:#d4afb2}

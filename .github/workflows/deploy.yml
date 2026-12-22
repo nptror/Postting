@@ -42,31 +42,36 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - name: Resolve Supabase project for build and deployment
+      - name: Check Supabase deployment settings
+        id: config
         env:
+          FLOWERSHOP_TOKEN_KEY: ${{ secrets.FLOWERSHOP_TOKEN_KEY }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync } from 'node:fs';
-          import { resolveProjectRef } from './scripts/supabase-ref.mjs';
-          appendFileSync(process.env.GITHUB_ENV, 'SUPABASE_PROJECT_REF=' + resolveProjectRef(process.env) + '\n');
-          JS
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/check-deploy.mjs
+      - run: npm ci
+        if: steps.config.outputs.ready == 'true'
       - run: npm run build
+        if: steps.config.outputs.ready == 'true'
       - uses: actions/configure-pages@v5
+        if: steps.config.outputs.ready == 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.config.outputs.ready == 'true'
         with:
           path: dist
       - uses: supabase/setup-cli@v1
+        if: steps.config.outputs.ready == 'true'
         with:
           version: latest
       - name: Apply migrations and deploy Edge Function
+        if: steps.config.outputs.ready == 'true'
         env:
+          FLOWERSHOP_TOKEN_KEY: ${{ secrets.FLOWERSHOP_TOKEN_KEY }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
-          test -n "$SUPABASE_ACCESS_TOKEN"
           npm run migrate
           supabase functions deploy flowershop --remote="$SUPABASE_PROJECT_REF" --use-api --yes
       - id: pages
+        if: steps.config.outputs.ready == 'true'
         uses: actions/deploy-pages@v4

@@ -4,16 +4,20 @@ import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import app from '../src/api.js';
 
+import { digest } from '../src/security.js';
+import { tick } from '../src/library.js';
 const origin = 'http://127.0.0.1:8188';
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../test/sqlite.sql', import.meta.url), 'utf8'));
 const files = new Map();
 const env = {
+  demo: true,
   APP_URL: origin,
   GROQ_API_KEY: process.env.GROQ_API_KEY,
   GROQ_API_KEY_2: process.env.GROQ_API_KEY_2,
   GROQ_MODEL: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
   DB: {
+    all: (query,...args) => db.prepare(query).all(...args),
     first: (sql,...args) => db.prepare(sql).get(...args),
     run: (sql,...args) => db.prepare(sql).run(...args).changes
   },
@@ -24,6 +28,15 @@ const env = {
       const {data,mime} = files.get(id);
       return 'data:'+mime+';base64,'+Buffer.from(data).toString('base64');
     },
+    async thumbnail(id) {
+      const file=files.get(id);
+      if (!file.thumbnail) {
+        const jpeg=await sharp(file.data).rotate().resize(360,360,{fit:'inside',withoutEnlargement:true})
+          .flatten({background:'white'}).jpeg({quality:75}).toBuffer();
+        file.thumbnail='data:image/jpeg;base64,'+jpeg.toString('base64');
+      }
+      return file.thumbnail;
+    },
     async inlineImage(id) {
       const {data} = files.get(id);
       const resized = await sharp(data).rotate().resize(1280,1280,{fit:'inside',withoutEnlargement:true})
@@ -33,6 +46,7 @@ const env = {
   }
 };
 
+setInterval(()=>tick(env).catch(()=>console.error('Demo schedule failed')),5000).unref();
 const assets = new Map([
   ['/fonts/noto-color-emoji-hands.woff2','font/woff2'],
   ['/', 'text/html'], ['/app.js','text/javascript'], ['/rules.js','text/javascript'], ['/style.css','text/css']
@@ -55,15 +69,15 @@ async function handle(req) {
     body:req.method==='POST'?req:undefined,duplex:'half'});
   if(path==='/api/session' && req.method==='GET') {
     const session = await (await app.fetch(request,env)).json();
-    db.prepare('UPDATE sessions SET account=?,username=?,token=?,expires=? WHERE id=?')
-      .run('demo','demo_local','local',Math.floor(Date.now()/1000)+86400,session.session);
+    db.prepare('UPDATE sessions SET account=?,username=?,token=?,expires=? WHERE session_hash=?')
+      .run('demo','demo_local','local',Math.floor(Date.now()/1000)+86400,await digest(session.session));
     return Response.json({...session,localDemo:true,account:{id:'demo',name:'demo_local',active:true}});
   }
   if(path==='/api/posts' && req.method==='POST') {
     const {id,caption}=await request.json();
     return Response.json({id,caption,stage:'done',permalink:'/done',message:'Đã đăng mô phỏng trên máy.'});
   }
-  if(['/api/images','/api/preview','/api/remove','/api/caption'].includes(path)) return app.fetch(request,env);
+  if(['/api/library','/api/library-upload','/api/images','/api/preview','/api/remove','/api/caption'].includes(path)) return app.fetch(request,env);
   return Response.json({error:'Bản thử chỉ hỗ trợ tạo caption và đăng mô phỏng.'},{status:404});
 }
 
