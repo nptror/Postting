@@ -67,6 +67,6 @@ jobs:
         run: |
           test -n "$SUPABASE_ACCESS_TOKEN"
           npm run migrate
-          supabase functions deploy flowershop --project-ref "$SUPABASE_PROJECT_REF" --use-api
+          supabase functions deploy flowershop --remote="$SUPABASE_PROJECT_REF" --use-api --yes
       - id: pages
         uses: actions/deploy-pages@v4
