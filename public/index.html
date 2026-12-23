@@ -2,7 +2,7 @@
 <html lang="vi"><head><meta name="referrer" content="no-referrer"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlowerShop · Soạn bài Threads</title>
 <link rel="icon" type="image/png" sizes="32x32" href="./favicon.png?v=2">
 <link rel="icon" type="image/svg+xml" sizes="any" href="./favicon.svg?v=2">
-<link rel="stylesheet" href="./style.css"><script type="module" src="./app.js"></script></head>
+<link rel="stylesheet" href="./style.css?v=upload2"><script type="module" src="./app.js?v=upload2"></script></head>
 <body><header><strong><span aria-hidden="true">✿</span> FlowerShop</strong><div id="identity">Đang đọc tài khoản…</div><button id="connect">Kết nối Threads</button><button id="logout" hidden>Đăng xuất</button></header>
 <main>
 <nav class="modes" aria-label="Chế độ đăng">
@@ -16,6 +16,11 @@
     <fieldset id="collection"><legend id="stock">Ảnh của tiệm</legend>
       <label class="upload">Thêm ảnh vào kho<input id="photos" type="file" multiple accept="image/jpeg,image/png"></label>
       <small>JPEG hoặc PNG · Tối đa 8 MB mỗi ảnh</small>
+      <section id="uploadProgress" hidden aria-label="Tiến trình tải ảnh">
+        <strong id="batchStatus" role="status"></strong>
+        <progress id="batchBar" aria-label="Số ảnh đã xử lý"></progress>
+        <ul id="fileProgress"></ul>
+      </section>
       <div id="gallery"></div>
     </fieldset>
     <button id="reloadGallery">Làm mới kho</button>

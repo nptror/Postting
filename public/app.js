@@ -4,13 +4,18 @@ localStorage.removeItem('flowershop-session');
 const $=id=>document.getElementById(id);
 let account, imageId, post, busy=false, checking=false, localDemo=false;
 const say=text=>{$('status').textContent=text};
-async function api(path,data) {
+async function api(path,data,signal) {
   const options=data instanceof File?{method:'POST',headers:{'Content-Type':data.type},body:data}:data===undefined?{}:
     {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
   const session=sessionStorage.getItem('flowershop-session');
   if(session) options.headers={...options.headers,'X-Session':session};
   let r;
-  try {r=await fetch(apiBase+'/api/'+path,options);} catch {throw Error('Mất kết nối. Kiểm tra mạng rồi thử lại.');}
+  try {
+    r=await fetch(apiBase+'/api/'+path,{...options,signal});
+  } catch {
+    if(signal?.aborted) throw Error('Máy chủ phản hồi chậm. Làm mới kho trước khi thử lại.');
+    throw Error('Mất kết nối. Kiểm tra mạng rồi thử lại.');
+  }
   const body=await r.json();
   if (!r.ok) throw Object.assign(Error(body.error||'Không thực hiện được yêu cầu.'),{status:r.status,retryAfter:body.retryAfter});
   if(body.session) sessionStorage.setItem('flowershop-session',body.session);
@@ -117,30 +122,104 @@ $('remove').onclick=()=>confirmDelete($('photo'),'Ảnh và caption đang soạn
 }));
 $('idea').oninput=$('caption').oninput=render;
 let pendingCaptionTimer, manualPreview;
-let legacyUpload=false;
-async function uploadFile(file,library=false) {
+
+// Only send the session header to the app API, never to a signed storage URL.
+function sendPhoto(file, report, storageUrl) {
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open(storageUrl?'PUT':'POST',storageUrl || apiBase+'/api/library-upload');
+    xhr.setRequestHeader('Content-Type',file.type);
+    if(!storageUrl) xhr.setRequestHeader('X-Session',sessionStorage.getItem('flowershop-session'));
+    xhr.responseType='json';
+    xhr.timeout=90000;
+    let idle;
+    function resetTimer() {
+      clearTimeout(idle);
+      idle=setTimeout(()=>xhr.abort(),30000);
+    }
+    xhr.onloadend=()=>clearTimeout(idle);
+    xhr.ontimeout=xhr.onabort=()=>reject(Error('Quá thời gian chờ. Làm mới kho trước khi thử lại.'));
+    xhr.onerror=()=>reject(Error('Mất kết nối. Kiểm tra mạng và làm mới kho.'));
+    xhr.upload.onprogress=e=>{
+      resetTimer();
+      if(e.lengthComputable && e.total) report('Đang gửi '+Math.floor(100*e.loaded/e.total)+'%');
+    };
+    xhr.upload.onload=()=>{resetTimer();report('Đang lưu…');};
+    xhr.onload=()=>{
+      if(xhr.status>=200 && xhr.status<300 && (storageUrl || xhr.response?.id)) resolve(xhr.response?.id);
+      else reject(Error(xhr.response?.error || 'Tải ảnh thất bại (HTTP '+xhr.status+'). Làm mới kho rồi thử lại.'));
+    };
+    resetTimer();
+    report('Đang gửi 0%');
+    xhr.send(file);
+  });
+}
+
+async function uploadFile(file,library=false,report=()=>{}) {
   if(file.size>MAX_BYTES)throw Error('Ảnh vượt quá 8 MB. Hãy giảm dung lượng.');
   if(!['image/jpeg','image/png'].includes(file.type))throw Error('Hãy chọn JPEG hoặc PNG.');
-
   if(localDemo || file.size<=4*1024*1024) {
-    if(!library) return (await api('images',file)).id;
-    if(!legacyUpload) {
-      try { return (await api('library-upload',file)).id; }
-      catch(e) {
-        if(e.status!==404) throw e;
-        legacyUpload=true;
-      }
-    }
-    const {id}=await api('images',file);
-    await api('library',{action:'add',id});
-    return id;
-  } else {
-    const target=await api('upload-target',{});
-    const response=await fetch(target.url,{method:'PUT',headers:{'Content-Type':file.type},body:file,credentials:'omit'});
-    if(!response.ok) throw Error('Không tải được ảnh lên Supabase. Hãy kiểm tra mạng và chọn lại ảnh.');
-    return (await api('upload-confirm',{id:target.id,mime:file.type,library})).id;
+    if(library) return sendPhoto(file,report);
+    return (await api('images',file)).id;
   }
+  report('Đang kết nối…');
+  const target=await api('upload-target',{},AbortSignal.timeout(30000));
+  await sendPhoto(file,report,target.url);
+  report('Đang kiểm tra và lưu…');
+  return (await api('upload-confirm',{id:target.id,mime:file.type,library},AbortSignal.timeout(45000))).id;
 }
+
+async function uploadBatch(files) {
+  const list=$('fileProgress'),bar=$('batchBar');
+  list.replaceChildren();
+  $('uploadProgress').hidden=false;
+  bar.max=files.length;
+  bar.value=0;
+  const start=Date.now();
+  let saved=0,failed=0;
+  function update() {
+    bar.value=saved+failed;
+    const elapsed=Math.floor((Date.now()-start)/1000);
+    const state=bar.value===files.length?'Hoàn tất':'Đang tải '+files.length+' ảnh';
+    $('batchStatus').textContent=state+' · Đã lưu '+saved+'/'+files.length+
+      (failed?' · '+failed+' lỗi':'')+' · '+elapsed+' giây';
+  }
+  const queue=files.map(file=>{
+    const row=document.createElement('li'),name=document.createElement('span'),status=document.createElement('span');
+    name.textContent=name.title=file.name;
+    status.textContent='Đang chờ';
+    row.append(name,status);
+    list.append(row);
+    return {file,status};
+  }).values();
+  async function worker() {
+    for(const {file,status} of queue) {
+      let id;
+      try {
+        id=await uploadFile(file,true,message=>{status.textContent=message;});
+      } catch(e) {
+        failed++;
+        status.className='uploadError';
+        status.textContent=e.message;
+        update();
+        continue;
+      }
+      saved++;
+      status.textContent='Đã lưu';
+      previews.set(id,{url:URL.createObjectURL(file),expires:Infinity});
+      if(galleryData) {
+        galleryData.items.push({id});
+        showGallery(galleryData.items,galleryData.schedule);
+      }
+      update();
+    }
+  }
+  update();
+  const timer=setInterval(update,1000);
+  try { await Promise.all(Array.from({length:Math.min(5,files.length)},worker)); }
+  finally { clearInterval(timer);update(); }
+}
+
 async function generateCaption() {
   clearTimeout(pendingCaptionTimer);
   say('Đang tạo caption từ ảnh…');
@@ -344,31 +423,17 @@ async function refreshLibrary(input={},files=[]) {
     return;
   }
   updatingLibrary=true;
+  $('reloadGallery').disabled=true;
   $('collection').disabled=$('calendar').disabled=true;
   try {
-    const errors=[];
     status.textContent=summary?'Đang đọc lịch…':input.action==='remove'?'Đang xóa ảnh…':'Đang tải danh sách ảnh…';
-    const added=[];
-    let completed=0;
-    const queue=files.values();
-    async function uploadNext() {
-      for(const file of queue) {
-        try {
-          const id=await uploadFile(file,true);
-          previews.set(id,{url:URL.createObjectURL(file),expires:Infinity});
-          added.push({id});
-        } catch(e) { errors.push(file.name+' — '+e.message); }
-        completed++;
-        status.textContent='Đã xử lý '+completed+'/'+files.length+' ảnh';
-      }
-    }
     if(files.length) {
-      status.textContent='Đang tải '+files.length+' ảnh…';
-      await Promise.all(Array.from({length:Math.min(3,files.length)},uploadNext));
-    }
+      status.textContent='';
+      await uploadBatch(files);
+    } else if(!summary) $('uploadProgress').hidden=true;
     let data;
     if(files.length && galleryData) {
-      data={...galleryData,items:[...galleryData.items,...added]};
+      data=galleryData;
     } else {
       data=await api('library',{...input,summary,compact:!!galleryData});
       if(input.action==='remove' && !Array.isArray(data.items)) {
@@ -387,11 +452,12 @@ async function refreshLibrary(input={},files=[]) {
       if(input.action==='stop') rememberInactiveTime();
     }
     showLibrary(data,summary);
-    status.textContent=errors.join(' ') || (saved?'Đã lưu lịch.':'');
+    status.textContent=saved?'Đã lưu lịch.':'';
     return true;
   } catch(e) { status.textContent=e.message; }
   finally {
     updatingLibrary=false;
+    $('reloadGallery').disabled=false;
     $('collection').disabled=$('calendar').disabled=false;
     if(reloadRequested) {
       reloadRequested=false;
@@ -420,6 +486,7 @@ for(const mode of ['manual','library','schedule']) {
 $('reloadGallery').onclick=()=>refreshLibrary();
 $('photos').onchange=()=>{
   const files=Array.from($('photos').files);
+  if(!files.length) return;
   $('photos').value='';
   refreshLibrary({},files);
 };
