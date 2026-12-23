@@ -48,6 +48,8 @@ const env = {
 
 setInterval(()=>tick(env).catch(()=>console.error('Demo schedule failed')),5000).unref();
 const assets = new Map([
+  ['/favicon.png','image/png'],
+  ['/favicon.svg','image/svg+xml'],
   ['/fonts/noto-color-emoji-hands.woff2','font/woff2'],
   ['/', 'text/html'], ['/app.js','text/javascript'], ['/rules.js','text/javascript'], ['/style.css','text/css']
 ]);
